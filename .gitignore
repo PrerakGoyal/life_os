@@ -1,0 +1,25 @@
+# Python cache & test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments (including the private build env)
+.venv/
+venv/
+build_venv/
+env/
+
+# PyInstaller build outputs (from Build_Windows_EXE.bat)
+build/
+dist/
+*.spec
+
+# Personal local app data (so your own tasks/habits aren't uploaded)
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# VS Code & Windows clutter
+.vscode/
+Thumbs.db
