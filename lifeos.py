@@ -325,8 +325,213 @@ class App:
                     messagebox.showinfo('Backed up','Database backup created.')
                 except (OSError,sqlite3.Error,ValueError) as e:messagebox.showerror('Backup failed',str(e))
         self.button(c,'Export JSON',export).pack(anchor='w',pady=5);self.button(c,'Back up SQLite database',backup).pack(anchor='w',pady=5)
-        self.text(c,'LifeOS v1.0 · Local personal edition · no account or internet required.')
+        self.text(c,'LifeOS v2.0 · Local personal edition · no account or internet required.')
     def theme(self):self.dark=not self.dark;self.s.set('dark',self.dark);self.render()
+
+# Version 2 desktop presentation layer; the v1 Store schema is unchanged.
+class DesktopV2(App):
+    def __init__(self,root,store):
+        self.shell=None; self.last_page=None; self.motion=None; self.selected_task=None
+        self.habit_filter='All habits'; self.goal_filter='All areas'; self.photos=[]
+        super().__init__(root,store)
+        root.title('LifeOS 2.0 — Personal Edition'); root.geometry('1320x850'); root.minsize(920,650)
+    def label(self,parent,text='',size=11,bold=False,color=None,bg=None,**kw):
+        return tk.Label(parent,text=text,bg=bg or parent.cget('bg'),fg=color or self.p['fg'],font=('Georgia' if size>=23 else 'Segoe UI',size,'bold' if bold else 'normal'),**kw)
+    def close(self):
+        if self.motion is not None:
+            self.root.after_cancel(self.motion);self.motion=None
+        super().close()
+    def nav(self,page):
+        if page==self.page:return
+        self.page=page;self.selected_task=None;self.render()
+    def render(self):
+        changed=self.last_page!=self.page; self.p=DARK if self.dark else LIGHT
+        if self.motion is not None:
+            self.root.after_cancel(self.motion);self.motion=None
+        if self.shell is None or self.shell_theme!=self.dark:
+            for w in self.root.winfo_children():w.destroy()
+            self.root.configure(bg=self.p['bg']); self.shell_theme=self.dark
+            self.shell=self.frame(self.root,self.p['side'],width=195);self.shell.pack(side='left',fill='y');self.shell.pack_propagate(False)
+            self.label(self.shell,'lifeOS.',27,True,self.p['sidefg']).pack(anchor='w',padx=18,pady=(20,0));self.label(self.shell,'PERSONAL EDITION  /  02',8,color='#BEB3A4').pack(anchor='w',padx=18,pady=(0,12))
+            sc=tk.Canvas(self.shell,bg=self.p['side'],highlightthickness=0,width=190);sc.pack(fill='both',expand=True);menu=self.frame(sc,self.p['side']);mw=sc.create_window(0,0,window=menu,anchor='nw');menu.bind('<Configure>',lambda e:sc.configure(scrollregion=sc.bbox('all')));sc.bind('<Configure>',lambda e:sc.itemconfigure(mw,width=e.width));sc.bind('<Enter>',lambda e:sc.bind_all('<MouseWheel>',lambda ev:sc.yview_scroll(-int(ev.delta/120),'units')));sc.bind('<Leave>',lambda e:sc.unbind_all('<MouseWheel>'))
+            self.navbuttons={}
+            groups=[('WORKSPACE',['Home','Plan','Habits','Routines','Projects','Notes','Reset']),('VISION',['Your Year','Goals','Bucket List']),('SELF-CARE',['Challenges','Workouts','Meals']),('LIFESTYLE',['Money','Library','Learning','Travel','Household','People'])]
+            symbols=['⌂','▦','✓','↻','▣','≡','↶','◉','◎','☆','◇','＋','◌','₹','▤','▧','↗','⌂','♧']; j=0
+            for group,names in groups:
+                self.label(menu,group,8,True,'#BEB3A4').pack(anchor='w',padx=18,pady=(8,3))
+                for name in names:
+                    b=tk.Button(menu,text=f'{symbols[j]}   {name}',anchor='w',command=lambda n=name:self.nav(n),relief='flat',bd=0,highlightthickness=0,padx=12,pady=3,cursor='hand2',font=('Segoe UI',10));b.pack(fill='x',padx=9,pady=1);self.navbuttons[name]=b;j+=1
+            b=tk.Button(self.shell,text='⚙   Settings',anchor='w',command=lambda:self.nav('Settings'),relief='flat',bd=0,highlightthickness=0,padx=12,pady=7);b.pack(side='bottom',fill='x',padx=9,pady=8);self.navbuttons['Settings']=b
+            self.main=self.frame(self.root);self.main.pack(side='left',fill='both',expand=True)
+            top=self.frame(self.main);top.pack(fill='x',padx=24,pady=(17,8));self.quick=tk.Entry(top,bg=self.p['panel'],fg=self.p['fg'],insertbackground=self.p['fg'],relief='flat',font=('Segoe UI',11));self.quick.pack(side='left',fill='x',expand=True,ipady=9);self.label(top,'Quick capture',9,color=self.p['muted']).pack(side='left',padx=10)
+            def capture(event=None):
+                if self.quick.get().strip():self.s.put('task',{'title':self.quick.get().strip(),'date':'','time':'','end':'','priority':'Normal','done':False,'goal':'','amount':0});self.quick.delete(0,'end');self.render()
+            self.quick.bind('<Return>',capture);self.button(top,'+ Inbox',capture).pack(side='left');self.button(top,'Light' if self.dark else 'Dark',self.theme).pack(side='left',padx=5)
+            self.canvas=tk.Canvas(self.main,bg=self.p['bg'],highlightthickness=0);sb=ttk.Scrollbar(self.main,orient='vertical',command=self.canvas.yview);sb.pack(side='right',fill='y');self.canvas.pack(fill='both',expand=True);self.canvas.configure(yscrollcommand=sb.set)
+            self.canvas.bind('<Configure>',lambda e:self.canvas.itemconfigure(self.window,width=e.width) if hasattr(self,'window') else None)
+            self.canvas.bind('<Enter>',lambda e:self.canvas.bind_all('<MouseWheel>',lambda ev:self.canvas.yview_scroll(-int(ev.delta/120),'units')));self.canvas.bind('<Leave>',lambda e:self.canvas.unbind_all('<MouseWheel>'))
+            self.root.bind('<Control-k>',lambda e:self.quick.focus_set());self.root.bind('<Control-n>',lambda e:self.taskform())
+            self.pageframe=None
+        y=self.canvas.yview()[0] if not changed else 0
+        for name,b in self.navbuttons.items():
+            active=name==self.page;b.configure(bg=self.p['blue'] if active else self.p['side'],fg=self.p['fg'] if active and self.dark else '#283B43' if active else self.p['sidefg'],activebackground=self.p['blue'],activeforeground=self.p['fg'])
+        if self.pageframe is not None:self.pageframe.destroy();self.canvas.delete('page')
+        self.photos=[];self.pageframe=self.frame(self.canvas);self.window=self.canvas.create_window(0,0,window=self.pageframe,anchor='nw',width=max(1,self.canvas.winfo_width()),tags='page')
+        self.pageframe.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=(0,0,max(self.canvas.winfo_width(),1),max(self.pageframe.winfo_reqheight(),self.canvas.winfo_height()))))
+        self.body=self.frame(self.pageframe);self.body.pack(fill='both',expand=True,padx=24,pady=16)
+        self.label(self.body,self.page,28,True).pack(anchor='w');self.label(self.body,{'Plan':'Everything for the week in one place.','Routines':'Small rituals, repeated with intention.','Your Year':'See the bigger picture.','Goals':'Three to five is plenty. Small steps count.','Workouts':'Make movement a part of your week.','Home':TODAY().strftime('%A, %d %B %Y')}.get(self.page,'Your space, your pace.'),11,color=self.p['muted']).pack(anchor='w',pady=(3,16))
+        {'Home':self.home,'Plan':self.plan,'Habits':self.habits,'Routines':self.routines,'Goals':self.goals,'Notes':self.notes,'Reset':self.reset,'Your Year':self.yearpage,'Workouts':self.workouts,'Money':self.money,'Settings':self.settings}.get(self.page,self.collection)()
+        self.root.update_idletasks();self.canvas.yview_moveto(y);self.last_page=self.page
+        if changed and self.s.setting('motion',True):
+            win=self.window
+            def tick(i=0):
+                if not self.canvas.winfo_exists() or win!=self.window:return
+                self.canvas.coords(win,round(24*(1-i/8)**3),0)
+                if i<8:self.motion=self.root.after(15,lambda:tick(i+1))
+                else:self.motion=None
+            tick()
+    def button(self,parent,text,cmd,primary=False,**kw):
+        b=super().button(parent,text,cmd,primary,**kw);base=b.cget('bg');b.bind('<Enter>',lambda e:b.configure(bg=self.p['blue']));b.bind('<Leave>',lambda e:b.configure(bg=base));return b
+    def gridcards(self,parent,count=2):
+        g=self.frame(parent);g.pack(fill='x',pady=(0,10));
+        for i in range(count):g.columnconfigure(i,weight=1,uniform='cards')
+        return g
+    def tile(self,g,i,title,value,sub='',cols=3):
+        f=self.frame(g,self.p['blue'] if i%2 else self.p['soft']);f.grid(row=i//cols,column=i%cols,sticky='nsew',padx=4,pady=4);self.label(f,title.upper(),9,True).pack(anchor='w',padx=12,pady=(10,2));self.label(f,str(value),23,True).pack(anchor='w',padx=12);self.label(f,sub,9,color=self.p['muted']).pack(anchor='w',padx=12,pady=(0,10))
+    def bars(self,parent,values,labels,suffix=''):
+        cv=tk.Canvas(parent,height=168,bg=parent.cget('bg'),highlightthickness=0);cv.pack(fill='x');
+        def draw(e=None):
+            cv.delete('all');w=max(cv.winfo_width(),250);step=(w-20)/len(values);peak=max([1]+values)
+            for i,(v,label) in enumerate(zip(values,labels)):
+                x=10+step*(i+.5);height=104*v/peak;bw=min(30,step*.44);cv.create_rectangle(x-bw/2,130-height,x+bw/2,130,fill=self.p['accent'],outline='');cv.create_text(x,120-height,text=f'{v:g}{suffix}',fill=self.p['muted'],font=('Segoe UI',9));cv.create_text(x,146,text=label,fill=self.p['muted'],font=('Segoe UI',9))
+        cv.bind('<Configure>',draw)
+    @staticmethod
+    def minutes(value):
+        h,m=map(int,value.split(':'));return h*60+m
+    @staticmethod
+    def clock(value):return f'{value//60:02d}:{value%60:02d}'
+    def move_task(self,t,day,minute):
+        duration=self.minutes(t['end'])-self.minutes(t['time']) if t.get('time') and t.get('end') else 30
+        duration=max(15,min(1439,duration));minute=max(0,min((1439-duration)//15*15,minute//15*15));self.s.put('task',dict(t,date=iso(day),time=self.clock(minute),end=self.clock(minute+duration)));self.selected_task=None;self.render()
+    def plan(self):
+        r=self.daybar();self.button(r,'Day view' if self.week else 'Week view',self.toggleweek).pack(side='left');self.button(r,'+ Task',self.taskform,True).pack(side='right')
+        tasks=self.s.all('task');start=self.day-dt.timedelta(days=self.day.weekday()) if self.week else self.day;days=[start+dt.timedelta(days=i) for i in range(7 if self.week else 1)];dates={iso(d) for d in days};scheduled=[t for t in tasks if t.get('date') in dates and t.get('time')];unscheduled=[t for t in tasks if t.get('date') in dates and not t.get('time')];inbox=[t for t in tasks if not t.get('date')]
+        layout=self.frame(self.body);layout.pack(fill='both',expand=True);layout.columnconfigure(0,weight=3);layout.columnconfigure(1,weight=1,minsize=245)
+        left=self.frame(layout);left.grid(row=0,column=0,sticky='nsew',padx=(0,10));right=self.frame(layout);right.grid(row=0,column=1,sticky='nsew');c=self.card(left,'THE WEEK’S SCHEDULE' if self.week else 'THE DAY’S SCHEDULE');self.text(c,'Drag blocks to reschedule • Select an inbox task, then click a time • Double-click a block to edit')
+        early=min([360]+[self.minutes(t['time'])//60*60 for t in scheduled]);late=max([1320]+[min(1440,((self.minutes(t.get('end') or t['time'])+59)//60+1)*60) for t in scheduled]);scale=.72;hh=36;gutter=47;H=int(hh+(late-early)*scale+10);cv=tk.Canvas(c,height=min(630,H),bg=c.cget('bg'),highlightthickness=0);scroll=ttk.Scrollbar(c,orient='vertical',command=cv.yview);scroll.pack(side='right',fill='y');cv.pack(fill='both',expand=True);cv.configure(yscrollcommand=scroll.set);self.drag=None;self.calendar_canvas=cv
+        def point(x,y):
+            lane=max(0,min(len(days)-1,int((x-gutter)/max(1,(cv.winfo_width()-gutter-3)/len(days)))));minute=round((early+(y-hh)/scale)/15)*15;return days[lane],max(0,min(1425,minute))
+        def drop(e):
+            if self.drag:
+                t,x,y=self.drag;self.drag=None
+                if abs(e.x-x)+abs(e.y-y)>5:
+                    d,_=point(e.x,cv.canvasy(e.y));minute=self.minutes(t['time'])+round((e.y-y)/scale/15)*15;self.move_task(t,d,minute)
+            elif self.selected_task:self.move_task(self.selected_task,*point(e.x,cv.canvasy(e.y)))
+        def drag(e):
+            if self.drag:
+                t,_,_=self.drag;cv.delete('ghost');d,_=point(e.x,cv.canvasy(e.y));m=max(0,min(1425,self.minutes(t['time'])+round((e.y-self.drag[2])/scale/15)*15));cv.create_text(max(gutter+40,e.x),cv.canvasy(e.y),text=f'{d:%a} {self.clock(m)}',fill=self.p['accent'],font=('Segoe UI',12,'bold'),tags='ghost')
+        def draw(e=None):
+            cv.delete('all');w=max(cv.winfo_width(),250);col=(w-gutter-3)/len(days);cv.configure(scrollregion=(0,0,w,H));
+            for i,d in enumerate(days):
+                x=gutter+i*col;cv.create_rectangle(x,0,x+col,hh,fill=self.p['soft'] if d==TODAY() else self.p['bg'],outline=self.p['line']);cv.create_text(x+col/2,hh/2,text=d.strftime('%a %d'),font=('Segoe UI',9,'bold'),fill=self.p['fg']);cv.create_line(x,hh,x,H,fill=self.p['line'])
+            for m in range(early,late+1,60):
+                y=hh+(m-early)*scale;cv.create_line(gutter,y,w,y,fill=self.p['line']);cv.create_text(2,y+2,text=self.clock(m),anchor='nw',fill=self.p['muted'],font=('Segoe UI',8))
+            for t in scheduled:
+                i=days.index(parse(t['date']));a=self.minutes(t['time']);b=self.minutes(t['end']) if t.get('end') else a+30;x=gutter+i*col+3;y=hh+(a-early)*scale;h=max(22,(b-a)*scale);tag='task_'+t['id'];color=self.p['soft'] if t.get('done') else self.p['blue'];cv.create_rectangle(x,y,x+col-6,y+h,fill=color,outline=self.p['line'],tags=tag);cv.create_text(x+5,y+4,text=t['title'][:max(4,int(col/7))],anchor='nw',fill=self.p['fg'],font=('Segoe UI',9,'bold'),tags=tag)
+                if h>=34:cv.create_text(x+5,y+19,text=t['time']+' – '+self.clock(min(1439,b)),anchor='nw',fill=self.p['muted'],font=('Segoe UI',8),tags=tag)
+                cv.tag_bind(tag,'<ButtonPress-1>',lambda ev,t=t:setattr(self,'drag',(t,ev.x,ev.y)));cv.tag_bind(tag,'<Double-Button-1>',lambda ev,t=t:(setattr(self,'drag',None),self.taskform(t)));cv.tag_bind(tag,'<Button-3>',lambda ev,t=t:self.taskform(t))
+        cv.bind('<Configure>',draw);cv.bind('<ButtonRelease-1>',drop);cv.bind('<B1-Motion>',drag);cv.bind('<Button-1>',lambda e:None,add='+')
+        for title,rows in [('TOP PRIORITIES',[t for t in tasks if t.get('date') in dates and t.get('priority')=='Top']),('TASKS',unscheduled+scheduled),('INBOX',inbox)]:
+            c=self.card(right,title)
+            if not rows:self.text(c,'Nothing here yet.')
+            for t in rows:
+                line=self.frame(c,c.cget('bg'));line.pack(fill='x',pady=3);self.button(line,'✓' if t.get('done') else '○',lambda t=t:self.toggle_task(t)).pack(side='left');b=self.label(line,t['title'],10,wraplength=155,justify='left',anchor='w',cursor='hand2');b.pack(side='left',fill='x',expand=True,padx=4);b.bind('<Button-1>',lambda e,t=t:self.taskform(t));self.button(line,'→',lambda t=t:self.select_for_schedule(t)).pack(side='right');
+                if t.get('time'):self.label(c,t['time']+'  '+t.get('date',''),8,color=self.p['muted']).pack(anchor='w',padx=40)
+            if title=='INBOX':self.button(c,'+ Capture',lambda:self.taskform({'date':''})).pack(anchor='w',pady=5)
+        self.schedule_hint=self.label(left,'Select → beside a task to place it on the timeline.',9,color=self.p['muted']);self.schedule_hint.pack(anchor='w')
+    def select_for_schedule(self,t):
+        self.selected_task=t;self.schedule_hint.configure(text='Placing: '+t['title']+' — click a free time on the calendar.');self.calendar_canvas.configure(cursor='crosshair')
+    def routines(self):
+        r=self.daybar();self.button(r,'+ Routine',self.routineform,True).pack(side='right');rs=self.s.all('routine');g=self.gridcards(self.body,3)
+        for i,x in enumerate(rs):
+            f=self.frame(g);f.grid(row=i//3,column=i%3,sticky='nsew',padx=4);self.routinecard(f,x,self.day)
+        if not rs:self.text(self.body,'Create morning, evening and weekly checklists.')
+        start=self.day-dt.timedelta(days=self.day.weekday());days=[start+dt.timedelta(days=i) for i in range(7)];daily=[r for r in rs if r.get('frequency','Daily')=='Daily'];vals=[sum(len(self.s.log('routine',r['id'],iso(d),[])) for r in daily) for d in days];c=self.card(self.body,'HOW IT’S GOING · DAILY ROUTINE STEPS');g=self.gridcards(c);self.tile(g,0,'Best day',days[vals.index(max(vals))].strftime('%a') if any(vals) else '—',f'{max(vals)} steps');self.tile(g,1,'Completed',sum(vals),'steps this week');self.tile(g,2,'Daily routines',len(daily),'active');self.bars(c,vals,[d.strftime('%a') for d in days])
+    def workouts(self):
+        r=self.daybar();self.button(r,'+ Workout',self.workoutform,True).pack(side='right');start=self.day-dt.timedelta(days=self.day.weekday());days=[start+dt.timedelta(days=i) for i in range(7)];ws=[w for w in self.s.all('workout') if iso(start)<=w['date']<=iso(days[-1])];done=[w for w in ws if w['status']=='Done'];g=self.gridcards(self.body,7)
+        for i,d in enumerate(days):
+            f=self.frame(g,self.p['panel'],highlightthickness=1,highlightbackground=self.p['line']);f.grid(row=0,column=i,sticky='nsew',padx=2);self.label(f,d.strftime('%a %d'),10,True).pack(anchor='w',padx=7,pady=7)
+            for w in [w for w in ws if w['date']==iso(d)]:
+                self.button(f,'✓' if w['status']=='Done' else '○',lambda w=w:(self.s.put('workout',dict(w,status='Planned' if w['status']=='Done' else 'Done')),self.render())).pack(anchor='w',padx=5);b=self.label(f,w['title'],10,True,wraplength=95,justify='left',cursor='hand2');b.pack(anchor='w',padx=5);b.bind('<Button-1>',lambda e,w=w:self.workoutform(w));self.label(f,f'{w["minutes"]} min',9,color=self.p['muted']).pack(anchor='w',padx=5)
+            self.button(f,'+ Add',lambda d=d:self.workoutform({'date':iso(d)})).pack(anchor='w',padx=5,pady=8)
+        c=self.card(self.body,'HOW IT’S GOING');g=self.gridcards(c);mins=sum(w['minutes'] for w in done);self.tile(g,0,'Done',f'{len(done)}/{len(ws)}','sessions');self.tile(g,1,'Time moved',f'{mins//60}h {mins%60}m','completed');self.tile(g,2,'Active days',len({w['date'] for w in done}),'this week');self.bars(c,[sum(w['minutes'] for w in done if w['date']==iso(d)) for d in days],[d.strftime('%a') for d in days],'m')
+        c=self.card(self.body,'YOUR WORKOUTS')
+        for w in ws:
+            self.label(c,w['title']+' · '+w['category'],11,True).pack(anchor='w');self.text(c,w.get('notes',''));r=self.frame(c,c.cget('bg'));r.pack(fill='x');self.actions(r,lambda w=w:self.workoutform(w),lambda w=w:self.delete(w['id']))
+    def image_bytes(self):
+        path=filedialog.askopenfilename(filetypes=[('Images','*.png *.gif *.jpg *.jpeg *.webp'),('All files','*.*')]);
+        if not path:return None
+        try:
+            import base64
+            if Path(path).stat().st_size>20*1024*1024:raise ValueError('Choose an image under 20 MB.')
+            # Tk supports PNG/GIF directly. Pillow enables common photo formats and resizing.
+            try:
+                from PIL import Image
+                import io
+                with Image.open(path) as im:
+                    im.thumbnail((900,600));buf=io.BytesIO();im.convert('RGB').save(buf,format='PNG');raw=buf.getvalue()
+            except ImportError:
+                if Path(path).suffix.lower() not in ('.png','.gif'):raise ValueError('Use PNG/GIF, or install Pillow for JPEG/WebP.')
+                raw=Path(path).read_bytes();tk.PhotoImage(data=base64.b64encode(raw).decode())
+            return base64.b64encode(raw).decode()
+        except (OSError,ValueError,tk.TclError) as e:messagebox.showerror('Image not imported',str(e));return None
+    def show_image(self,parent,data,width=260,height=130):
+        if not data:return
+        try:
+            try:
+                from PIL import Image,ImageTk
+                import io,base64
+                im=Image.open(io.BytesIO(base64.b64decode(data)));im.thumbnail((width,height));photo=ImageTk.PhotoImage(im)
+            except ImportError:
+                photo=tk.PhotoImage(data=data);factor=max(1,(photo.width()+width-1)//width,(photo.height()+height-1)//height);photo=photo.subsample(factor,factor)
+            self.photos.append(photo);tk.Label(parent,image=photo,bg=parent.cget('bg'),bd=0).pack(anchor='w',pady=(0,8))
+        except Exception:self.text(parent,'Image unavailable.')
+    def goalcover(self,g):
+        img=self.image_bytes()
+        if img:self.s.put('goal',dict(g,cover=img));self.render()
+    def goals(self):
+        bar=self.frame(self.body);bar.pack(fill='x',pady=(0,10));self.button(bar,'+ Goal',self.goalform,True).pack(side='right');v=tk.StringVar(value=self.goal_filter);box=ttk.Combobox(bar,textvariable=v,values=['All areas']+AREAS,state='readonly',width=17);box.pack(side='left');box.bind('<<ComboboxSelected>>',lambda e:(setattr(self,'goal_filter',v.get()),self.render()));gs=[g for g in self.s.all('goal') if self.goal_filter=='All areas' or g.get('area')==self.goal_filter];grid=self.gridcards(self.body,2)
+        for i,g in enumerate(gs):
+            f=self.frame(grid);f.grid(row=i//2,column=i%2,sticky='nsew',padx=5);c=self.card(f);self.show_image(c,g.get('cover'));self.label(c,g.get('area','GOAL').upper(),9,True,color=self.p['muted']).pack(anchor='w');self.label(c,g['title'],17,True,wraplength=330,justify='left').pack(anchor='w',pady=5);value=self.goalvalue(g);self.label(c,f'{value:g} / {float(g["target"]):g} {g.get("unit","")}',23,True).pack(anchor='w');self.progress(c,value/g['target']);self.text(c,f'{value/g["target"]:.0%} complete'+(' · Due '+g['deadline'] if g.get('deadline') else ''))
+            for t in [t for t in self.s.all('task') if t.get('goal')==g['id']]:
+                r=self.frame(c,c.cget('bg'));r.pack(fill='x');self.button(r,'✓' if t.get('done') else '○',lambda t=t:self.toggle_task(t)).pack(side='left');b=self.label(r,t['title'],10,wraplength=200,cursor='hand2');b.pack(side='left');b.bind('<Button-1>',lambda e,t=t:self.taskform(t))
+            r=self.frame(c,c.cget('bg'));r.pack(fill='x',pady=4);self.button(r,'+ Next step',lambda g=g:self.taskform({'goal':g['id'],'amount':1})).pack(side='left');self.button(r,'Cover',lambda g=g:self.goalcover(g)).pack(side='left',padx=3);self.actions(r,lambda g=g:self.goalform(g),lambda g=g:self.delete(g['id']))
+        if not gs:self.text(self.body,'Create a goal to start planning your next steps.')
+    def heatmap(self,c,start,n):
+        hs=self.s.all('habit');choices=['All habits']+[h['title']+' · '+h['id'][:5] for h in hs];v=tk.StringVar(value=self.habit_filter if self.habit_filter in choices else choices[0]);box=ttk.Combobox(c,textvariable=v,values=choices,state='readonly',width=24);box.pack(anchor='e',pady=(0,6));box.bind('<<ComboboxSelected>>',lambda e:(setattr(self,'habit_filter',v.get()),self.render()));hs=[h for h in hs if v.get()=='All habits' or v.get().endswith(' · '+h['id'][:5])];logs={(i,p):val for i,p,val in self.s.logs('habit')};offset=start.weekday();cols=(n+offset+6)//7;cv=tk.Canvas(c,height=126,bg=c.cget('bg'),highlightthickness=0);cv.pack(fill='x');colors=['#E2E6E8','#C4D5E2','#99B6CC','#688FAE','#416681'];self.label(c,'',9,color=self.p['muted']).pack(anchor='w');hint=c.winfo_children()[-1]
+        def draw(e=None):
+            cv.delete('all');cell=min(16,max(8,(cv.winfo_width()-35)/cols));cv.configure(scrollregion=(0,0,35+cols*cell,126))
+            for i in range(n):
+                d=start+dt.timedelta(days=i);eligible=[h for h in hs if self.eligible(h,d) and d<=TODAY()];done=sum(float(logs.get((h['id'],iso(d)),0))>=float(h['target']) for h in eligible);x=30+((i+offset)//7)*cell;y=20+((i+offset)%7)*cell;tag=f'day{i}';cv.create_rectangle(x,y,x+cell-2,y+cell-2,fill=colors[int(4*done/len(eligible))] if eligible else self.p['line'],outline='',tags=tag);cv.tag_bind(tag,'<Enter>',lambda e,d=d,done=done,eligible=eligible:hint.configure(text=f'{d:%d %b %Y} · {done}/{len(eligible)} scheduled habits'));cv.tag_bind(tag,'<Button-1>',lambda e,d=d:(setattr(self,'day',d),self.nav('Habits') if self.page!='Habits' else self.render()));
+                if i==0 or d.day==1:cv.create_text(x,9,text=d.strftime('%b'),anchor='w',font=('Segoe UI',8),fill=self.p['muted'])
+        cv.bind('<Configure>',draw);sb=ttk.Scrollbar(c,orient='horizontal',command=cv.xview);sb.pack(fill='x');cv.configure(xscrollcommand=sb.set);hint.configure(text='Hover for details; click to open a date. Darker blue = greater completion.')
+    def yearpage(self):
+        super().yearpage();c=self.card(self.body,'VISION BOARD · '+str(self.year));self.text(c,'Keep visual reminders of what you want to create this year. Images are copied into your local database.')
+        def add():
+            img=self.image_bytes()
+            if img:
+                from tkinter import simpledialog
+                title=simpledialog.askstring('Vision','Caption (optional):',parent=self.root)
+                if title is not None:self.s.put('vision',{'title':title,'image':img,'year':self.year});self.render()
+        self.button(c,'+ Add inspiration',add,True).pack(anchor='e');g=self.gridcards(c,3)
+        for i,item in enumerate([v for v in self.s.all('vision') if v['year']==self.year]):
+            f=self.frame(g,self.p['panel']);f.grid(row=i//3,column=i%3,sticky='nsew',padx=5,pady=5);self.show_image(f,item['image'],220,150);self.label(f,item['title'],11,True,wraplength=200).pack(anchor='w');self.button(f,'Remove',lambda item=item:self.delete(item['id'])).pack(anchor='w')
+    def settings(self):
+        super().settings();c=self.card(self.body,'Motion & shortcuts');v=tk.BooleanVar(value=self.s.setting('motion',True));tk.Checkbutton(c,text='Animate page transitions',variable=v,command=lambda:self.s.set('motion',v.get()),bg=c.cget('bg'),fg=self.p['fg'],selectcolor=self.p['panel'],activebackground=c.cget('bg'),activeforeground=self.p['fg']).pack(anchor='w');self.text(c,'Ctrl+K: quick capture · Ctrl+N: new task.');self.text(c,'LifeOS 2.0 · same local database as v1.')
+
+
+AppV1 = App
+App = DesktopV2
 
 if __name__=='__main__':
     root=tk.Tk();App(root,Store(APPDIR/'lifeos.db'));root.mainloop()
